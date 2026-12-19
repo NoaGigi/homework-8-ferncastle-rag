@@ -62,6 +62,31 @@ These [reported Colab results](prompts/06-live-rag-validation.md) measure policy
 3. Run sections 1–8 in order. The connection check reads pinned text and the demo ID roster. No indexing is needed. In section 9, choose an ID and message and enable `RUN_LIVE_TEST` when ready for paid requests. Each invocation starts fresh. For T12, inspect the policy and order tool outputs in LangSmith and capture the retrieved chunks and scoped records. Treat traces as private and share only reviewed course evidence.
 4. Optionally enable `LAUNCH_DEMO` in section 10. The Colab share link can expose a paid app to anyone with the URL. Keep it private and close the app after class. **The selector is for fictional demo accounts only.** A production app must authenticate the user and bind their identity on the server. Gradio session state keeps separate histories per ID and passes at most six previous exchanges to the model.
 
+### Troubleshooting the Notebook 2 roster read
+
+In a fresh runtime run sections 1–8 only. Section 8 prints package versions and the public read checkpoint. A successful pinned read validates public access only. The roster uses a separate GET with `Accept-Profile: ferncastle`. The original generic exception hid the live cause. No schema change is confirmed necessary. Use the sanitized code before changing settings.
+
+| Code | Check |
+|---|---|
+| PGRST106 | Open the same Supabase project as the Colab project URL. In Data API settings → Exposed schemas, confirm `ferncastle` is saved alongside `public`. Save if missing, then retry section 8. Extra search path alone does not expose a schema. |
+| 42501 | Confirm Colab uses the project's backend secret key. In Supabase SQL Editor review the grants below. If a permission is false, apply only the missing grant from [read access](sql/ferncastle_read_access.sql). |
+| PGRST205, 42P01 | In Table Editor select schema `ferncastle` and verify `customers` exists in this project. If present and exposed but PGRST205 persists, run `NOTIFY pgrst, 'reload schema'` in SQL Editor to refresh PostgREST metadata. Never rerun the seed as a diagnostic. |
+| 401, 403, PGRST301, PGRST303 | Check the project and backend key pairing privately. Do not paste secrets into notebook cells or logs. |
+| EMPTY | The request succeeded with no visible customers. Check the selected project, seeded rows and active role. Keep RLS enabled. |
+| NON_JSON, SHAPE, FIELDS, CLIENT | Verify the project API origin and restart with the notebook's pinned dependencies. The reader accepts row arrays and JSON-encoded arrays. It rejects incomplete or malformed records. |
+
+Optional read-only grant check in the project's SQL Editor. It returns permission flags without reading customer data.
+
+```sql
+select has_schema_privilege('service_role', 'ferncastle', 'USAGE') as schema_usage,
+       has_table_privilege('service_role', 'ferncastle.customers', 'SELECT') as customers_read,
+       has_table_privilege('service_role', 'ferncastle.orders', 'SELECT') as orders_read,
+       has_table_privilege('service_role', 'ferncastle.order_items', 'SELECT') as items_read,
+       has_table_privilege('service_role', 'ferncastle.products', 'SELECT') as products_read;
+```
+
+If these checks pass but access still fails, compare the request time with the project's private API logs. Share only the sanitized notebook diagnostic and package versions. See [Supabase custom schemas](https://supabase.com/docs/guides/api/using-custom-schemas) and [PostgREST error codes](https://docs.postgrest.org/en/stable/references/errors.html).
+
 ### Model and evidence
 
 [OpenAI's GPT-6 Luna documentation](https://developers.openai.com/api/docs/models/gpt-6-luna) lists `gpt-6-luna` at standard rates of $0.10 per million input tokens, $0.01 cached input and $0.50 output for ordinary contexts. This low-cost model supports function calling through Chat Completions with `reasoning_effort="none"`. [LangChain ChatOpenAI](https://docs.langchain.com/oss/python/integrations/chat/openai) binds the five tools with `use_responses_api=False`. Embeddings are billed separately. Account access and live model behavior need a Colab run.

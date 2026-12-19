@@ -1,7 +1,7 @@
 """Offline tests for Notebook 2. No live connection cells, tracing or UI launch."""
 import unittest
 from types import SimpleNamespace as Obj
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 import httpx
 from postgrest import SyncPostgrestClient
 
@@ -19,6 +19,67 @@ for cell in nb.cells:
         compile(cell.source, cell.id, "exec")
         if cell.id in {"chat-4", "chat-6", "chat-8", "chat-10", "chat-12", "chat-14", "chat-20"}:
             exec(cell.source, ns)
+
+
+class AccessTests(unittest.TestCase):
+    def test_real_client_schema_switch(self):
+        profiles = []
+
+        def send(client, request, **options):
+            profiles.append((request.url.path, request.headers["accept-profile"]))
+            self.assertEqual(request.method, "GET")
+            self.assertTrue("apikey" in request.headers and "authorization" in request.headers)
+            if request.url.path == "/rest/v1/customers":
+                self.assertEqual(request.url.params["select"], "customer_id")
+                return httpx.Response(200, json=[{"customer_id": "B"}, {"customer_id": "A"}],
+                                      request=request)
+            return httpx.Response(200, json=[], request=request)
+
+        with patch.object(httpx.Client, "send", send):
+            db = ns["create_client"]("https://example.invalid", "offline-placeholder")
+            db.table("policy_chunks").select("section_id").execute()
+            self.assertEqual(ns["load_roster"](db), ["A", "B"])
+            db.table("policy_chunks").select("section_id").execute()
+        self.assertEqual(profiles, [("/rest/v1/policy_chunks", "public"),
+                                    ("/rest/v1/customers", "ferncastle"),
+                                    ("/rest/v1/policy_chunks", "public")])
+
+    def test_sanitized_errors(self):
+        for code, message, expected in [
+            ("PGRST106", "schema unavailable", "PGRST106"),
+            ("PGRST205", "missing table", "PGRST205"),
+            ("42501", "permission denied for schema", "USAGE"),
+            ("42501", "permission denied for table", "SELECT"),
+            ("401", "unauthorized", "401"),
+            ("PRIVATE_MARKER", "unknown", "API_ERROR"),
+        ]:
+            with self.subTest(code=code):
+                error = dict(code=code, message=message + " PRIVATE_MARKER",
+                             hint="PRIVATE_MARKER", details="PRIVATE_MARKER")
+                with httpx.Client(transport=httpx.MockTransport(
+                        lambda req: httpx.Response(403, json=error))) as http:
+                    db = SyncPostgrestClient("https://mock.invalid", http_client=http)
+                    with self.assertRaisesRegex(RuntimeError, expected) as caught:
+                        ns["load_roster"](db)
+                    self.assertIn("ferncastle.customers", str(caught.exception))
+                    self.assertNotIn("PRIVATE_MARKER", str(caught.exception))
+                    self.assertIsNone(caught.exception.__context__)
+
+    def test_normalization(self):
+        db = Mock()
+        request = db.schema.return_value.table.return_value.select.return_value
+        request.execute.return_value.data = json.dumps([{"customer_id": "A"}])
+        self.assertEqual(ns["load_roster"](db), ["A"])
+        for payload, expected in [([], "EMPTY"), ("PRIVATE_MARKER", "NON_JSON"),
+                                  ({"data": []}, "SHAPE"), (["PRIVATE_MARKER"], "FIELDS"),
+                                  ([{}], "FIELDS"), ([{"customer_id": None}], "FIELDS")]:
+            request.execute.return_value.data = payload
+            with self.assertRaisesRegex(RuntimeError, expected) as caught:
+                ns["load_roster"](db)
+            self.assertNotIn("PRIVATE_MARKER", str(caught.exception))
+        request.execute.side_effect = httpx.ReadTimeout("PRIVATE_MARKER")
+        with self.assertRaisesRegex(RuntimeError, "TIMEOUT"):
+            ns["load_roster"](db)
 
 
 class ChatTests(unittest.TestCase):

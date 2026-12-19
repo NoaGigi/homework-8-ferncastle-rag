@@ -35,7 +35,23 @@ Both documents and queries use OpenAI `text-embedding-3-small` (1,536 dimensions
 
 ### Local validation
 
-The supplied seven-page PDF produced 27 chunks (239 minimum, 408 median, 925 maximum characters). Only 1.2 split. The four tables contain 3, 5, 9 and 6 data rows respectively. Notebook format and Python syntax passed local checks. Test doubles verified two successive upserts, pinned text recovery, rejection of a malformed vector and the retrieval loop. Live SQL execution, permissions, embedding calls and ranking quality remain unverified.
+The supplied seven-page PDF produced 27 chunks (239 minimum, 408 median, 925 maximum characters). Only 1.2 split. The four tables contain 3, 5, 9 and 6 data rows respectively. Notebook format and Python syntax passed local checks. Test doubles verified two successive upserts, pinned text recovery, rejection of a malformed vector and the retrieval loop.
+
+### Live retrieval validation in Google Colab
+
+Notebook 1 completed successfully after the project owner changed `FERNCASTLE_SUPABASE_URL` from the Supabase dashboard URL to the project API URL. With `top_k=4`, **all seven probes ranked the expected primary policy section first**. The indexing architecture and retrieval settings remain unchanged.
+
+| Retrieval probe | Section at rank 1 | Cosine similarity |
+|---|---:|---:|
+| Returns | 5.1 | 0.673 |
+| Warranty | 7.1 | 0.650 |
+| Delivery | 3.1 | 0.547 |
+| Price match | 2.2 | 0.637 |
+| Club membership | 9 | 0.529 |
+| Made-to-order cancellation | 8.2 | 0.631 |
+| Mattress trial | 5.5 | 0.725 |
+
+These [reported Colab results](prompts/06-live-rag-validation.md) measure policy retrieval only. **All 15 [homework acceptance tests](tests.md) remain pending.** They evaluate complete chatbot responses, including order lookup, customer isolation and calculations.
 
 ## 2. Answer customer questions
 

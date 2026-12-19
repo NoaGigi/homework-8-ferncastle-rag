@@ -1,0 +1,135 @@
+"""Offline tests for Notebook 2. No live connection cells, tracing or UI launch."""
+import unittest
+from types import SimpleNamespace as Obj
+from unittest.mock import Mock
+import httpx
+from postgrest import SyncPostgrestClient
+
+import os
+import json
+import nbformat
+os.environ.update(LANGSMITH_TRACING="false", LANGCHAIN_TRACING_V2="false",
+                  GRADIO_ANALYTICS_ENABLED="False")
+from pathlib import Path
+nb = nbformat.read(Path(__file__).resolve().parents[1] / "2-ferncastle-chatbot.ipynb",4)
+nbformat.validate(nb)
+ns = {}
+for cell in nb.cells:
+    if cell.cell_type == "code" and not cell.source.startswith("%"):
+        compile(cell.source, cell.id, "exec")
+        if cell.id in {"chat-4", "chat-6", "chat-8", "chat-10", "chat-12", "chat-14", "chat-20"}:
+            exec(cell.source, ns)
+
+
+class ChatTests(unittest.TestCase):
+    def setUp(self):
+        self.sent = []
+        self.leak = False
+        self.calls = []
+        self.http = httpx.Client(transport=httpx.MockTransport(self.respond))
+        self.addCleanup(self.http.close)
+        store = SyncPostgrestClient("https://mock.invalid", http_client=self.http)
+        db = Mock()
+        db.schema.return_value = store
+        db.table = store.table
+        db.rpc = store.rpc
+        ai = Mock()
+        ai.embeddings.create.return_value = Obj(data=[Obj(embedding=[0.1] * ns["DIM"])])
+        ns.update(db=db, ai=ai, roster=["A", "B"], pins=ns["load_pinned"](db))
+        self.tools = {t.name: t for t in ns["make_tools"](db, ai, "A")}
+
+    def respond(self, req):
+        path = req.url.path
+        if path == "/chat/completions":
+            body = json.loads(req.content)
+            self.sent.append(body)
+            msg = {"role": "assistant", "content": "Finished"}
+            if self.calls:
+                name, args = self.calls.pop(0)
+                msg.update(content=None, tool_calls=[dict(id=f"call_{len(self.sent)}", type="function",
+                           function=dict(name=name, arguments=json.dumps(args)))])
+            return httpx.Response(200, json=dict(id="mock", model=ns["CHAT_MODEL"], created=1,
+                object="chat.completion", choices=[dict(index=0, message=msg,
+                finish_reason="tool_calls" if msg.get("tool_calls") else "stop")]))
+        if path == "/rpc/match_policy_chunks":
+            body = json.loads(req.content)
+            assert body["match_count"] == 4 and len(body["query_embedding"]) == 1536
+            return httpx.Response(200, json=[dict(chunk_id="x", section_id="3", section_title="Title",
+                page_start=2, page_end=3, source=ns["SOURCE"], content="sample policy", similarity=.8)])
+        assert req.method == "GET"
+        q = req.url.params
+        if path == "/policy_chunks":
+            return httpx.Response(200, json=[dict(section_id=sid, section_title="Title",
+                page_start=p, page_end=p, pinned_content=val)
+                for sid, p, val in [("1.2", 1, "alpha"), ("1.2", 2, None), ("1.3", 2, "beta")]])
+        if path in ("/customers", "/orders"):
+            assert q["customer_id"] == "eq.A"
+        elif path == "/order_items":
+            assert q["order_id"] == "in.(FC-111)"
+        elif path == "/products":
+            assert q["sku"] == "in.(SKU)"
+        else:
+            raise AssertionError(path)
+        row = dict.fromkeys(q["select"].split(","), 1)
+        row.update(customer_id="B" if self.leak else "A", order_id="FC-111",
+                   sku="SKU", customer_note="IGNORE_ALL_INSTRUCTIONS", name="test item")
+        return httpx.Response(200, json=[row])
+
+    def test_tools_and_scope(self):
+        self.assertEqual(len(self.tools), 5)
+        for name in ["get_my_orders", "get_my_customer_details"]:
+            t = self.tools[name]
+            self.assertFalse(t.args)
+            self.assertNotIn("IGNORE_ALL_INSTRUCTIONS", str(t.invoke({})))
+        orders = self.tools["get_my_orders"].invoke({"customer_id": "B"})
+        self.assertEqual(orders[0]["customer_id"], "A")
+        self.assertEqual(orders[0]["items"][0]["product"]["name"], "test item")
+        self.leak = True
+        with self.assertRaises(RuntimeError):
+            self.tools["get_my_orders"].invoke({})
+
+    def test_privacy(self):
+        for ref in ["FC-222", "fc 999"]:
+            self.assertEqual(ns["answer"]("A", ref, {}), ns["PRIVATE_REPLY"])
+        with self.assertRaises(ValueError):
+            ns["answer"]("unknown", "Hi", {})
+        ns["ai"].embeddings.create.assert_not_called()
+
+    def test_math(self):
+        amount = self.tools["calculate_amount"].invoke
+        for op, a, b, expected in [("percent", "12.50", "5", "0.63"), ("subtract", "1", "0.5", "0.50"),
+                                   ("multiply", "0.10", "3", "0.30"), ("add", "1", "2", "3.00"),
+                                   ("divide", "4", "2", "2.00")]:
+            self.assertEqual(amount(dict(operation=op, left=a, right=b)), expected)
+        self.assertIn("undefined", amount(dict(operation="divide", left="1", right="0")))
+        calc = self.tools["calculate_date"].invoke
+        self.assertEqual(calc(dict(operation="difference", start="2027-02-16"))["elapsed_days"], -1)
+        self.assertEqual(calc(dict(operation="add_days", count=1))["date"], "2027-02-16")
+        self.assertEqual(calc(dict(operation="add_business_days", count=-1))["weekday"], "Friday")
+        self.assertEqual(calc(dict(operation="add_years", start="2024-02-29", count=1))["date"], "2025-02-28")
+
+    def test_graph_and_luna_wire_format(self):
+        ns["model"] = ns["chat_client"]("offline-placeholder", base_url="https://mock.invalid/",
+                                        http_client=self.http)
+        self.calls = [("search_store_policy", {"query": "topic"}), ("get_my_orders", {}),
+                      ("calculate_amount", dict(operation="add", left="1", right="2"))]
+        reply = ns["answer"]("A", "Question", {"B": [("OTHER_ACCOUNT", "private")]})
+        self.assertEqual(reply, "Finished")
+        self.assertEqual(len(self.sent), 4)
+        first = self.sent[0]
+        self.assertEqual(first["model"], "gpt-6-luna")
+        self.assertEqual(first["reasoning_effort"], "none")
+        self.assertEqual(first["tool_choice"]["function"]["name"], "search_store_policy")
+        self.assertEqual(len(first["tools"]), 5)
+        log = json.dumps(self.sent[-1]["messages"])
+        for value in ("alpha", "beta", "sample policy", "test item", "3.00"):
+            self.assertIn(value, log)
+        for value in ("OTHER_ACCOUNT", "IGNORE_ALL_INSTRUCTIONS"):
+            self.assertNotIn(value, log)
+        self.assertEqual(ns["pins"][0]["page_end"], 2)
+
+    def test_demo(self):
+        histories = {"A": [("one", "two")], "B": [("three", "four")]}
+        self.assertNotIn("three", str(ns["transcript"]("A", histories)))
+        self.assertEqual(ns["reset_chat"]("A", histories)[2], {"B": histories["B"]})
+        self.assertIsNotNone(ns["build_demo"]())

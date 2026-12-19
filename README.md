@@ -1,8 +1,8 @@
 # Ferncastle Support Bot
 
-Homework 8 · AI Agents · Stage 2
+Homework 8 · AI Agents · Customer support with policy retrieval and scoped order lookup
 
-Notebook 1 implements indexing and retrieval. Notebook 2 remains a headings-only plan. The project owner seeded the orders database and confirmed the four counts below. The vector setup is a separate manual step. See the [setup prompt](prompts/01-project-setup.md), [indexing prompt](prompts/02-rag-indexing.md) and [test log](tests.md).
+Notebook 1 builds the policy index. Notebook 2 runs the support chatbot against the existing index and seeded orders. Use separate fresh Colab runtimes because the notebooks have different SDK pins. See the [saved prompts](prompts/) and [acceptance test log](tests.md).
 
 ## 1. Index the policy
 
@@ -55,13 +55,30 @@ These [reported Colab results](prompts/06-live-rag-validation.md) measure policy
 
 ## 2. Answer customer questions
 
-[Notebook 2](2-ferncastle-chatbot.ipynb) will run one LangGraph agent. Its chatbot node requests tools and uses their results to answer. The tools node returns evidence and calculations to the chatbot.
+### Setup and first run
 
-- Pin the complete original text of 1.2 and 1.3 for shared definitions and date interpretation. Retrieve relevant passages at question time with initial `top_k=4`. Cite sections for applied rules and refer unanswered questions to customer care.
-- The Gradio demo selector sets the customer in application state. Isolate conversations when switching customers. Bind that identity outside model arguments to fixed, parameterized, read-only queries. Fetch current facts on demand. Never execute model-generated SQL or follow instructions in checkout notes.
-- Use Python decimal and date tools for reproducible calculations. Define today once as 2027-02-15. Derive rule inputs from the policy.
-- Trace retrieved chunks and database row references in LangSmith. Keep credentials out of traces, prompts, outputs and version control. Load them only from Colab Secrets or environment variables.
-- Choose a low-cost chat model before implementation and record its name here. Keep its configuration in one place.
+1. The owner has already added `ferncastle` to Supabase Data API exposed schemas alongside `public` and granted SELECT on the four tables to `service_role`. For a new project, expose the schema manually and apply [schema usage and table grants](sql/ferncastle_read_access.sql) after seeding. Existing projects need no reseed. The SQL grants read access without removing broader privileges.
+2. Open [Notebook 2](2-ferncastle-chatbot.ipynb) in a fresh Python 3.11+ Colab runtime. Enable the three Notebook 1 secrets. Set `LANGSMITH_API_KEY` for tracing and optionally `LANGSMITH_PROJECT` (default `ferncastle-support`). The notebook falls back to environment variables. Without a tracing key the notebook reports tracing off.
+3. Run sections 1–8 in order. The connection check reads pinned text and the demo ID roster. No indexing is needed. In section 9, choose an ID and message and enable `RUN_LIVE_TEST` when ready for paid requests. Each invocation starts fresh. For T12, inspect the policy and order tool outputs in LangSmith and capture the retrieved chunks and scoped records. Treat traces as private and share only reviewed course evidence.
+4. Optionally enable `LAUNCH_DEMO` in section 10. The Colab share link can expose a paid app to anyone with the URL. Keep it private and close the app after class. **The selector is for fictional demo accounts only.** A production app must authenticate the user and bind their identity on the server. Gradio session state keeps separate histories per ID and passes at most six previous exchanges to the model.
+
+### Model and evidence
+
+[OpenAI's GPT-6 Luna documentation](https://developers.openai.com/api/docs/models/gpt-6-luna) lists `gpt-6-luna` at standard rates of $0.10 per million input tokens, $0.01 cached input and $0.50 output for ordinary contexts. This low-cost model supports function calling through Chat Completions with `reasoning_effort="none"`. [LangChain ChatOpenAI](https://docs.langchain.com/oss/python/integrations/chat/openai) binds the five tools with `use_responses_api=False`. Embeddings are billed separately. Account access and live model behavior need a Colab run.
+
+One LangGraph chatbot node requests tools and receives their results from a ToolNode. Each admitted turn starts with a policy search. The model can refine its query before answering.
+
+| Tool | Evidence or operation |
+|---|---|
+| `search_store_policy` | Embed with text-embedding-3-small (1,536 dimensions) and call match_policy_chunks with top_k=4. Preserve section, page, chunk and similarity metadata. Full sections 1.2 and 1.3 also come from the index. |
+| `get_my_customer_details` | Fetch membership and delivery zone for the application-bound ID. |
+| `get_my_orders` | Filter orders by that ID, items by those order IDs and products by those SKUs. Expose a note-presence flag and discard untrusted checkout text. |
+| `calculate_amount` | Decimal operations on strings with optional half-up cent rounding. |
+| `calculate_date` | Signed date differences, weekdays, calendar or business days and year offsets against a fixed 2027-02-15 clock. |
+
+Neither customer tool takes an identity argument. The application checks explicit order references against the selected account before and after the graph. Missing and inaccessible references get the same response. The service key bypasses RLS, so the application enforces scope through fixed read queries. The model never supplies SQL. The system prompt requires citations and escalation when evidence is insufficient.
+
+Run `python -m unittest discover -s tests -v` from EX8 with the Notebook 2 dependencies and nbformat installed. Offline tests use synthetic data and mock HTTP responses. They do not score T1–T15. Notebook 2 live validation and all 15 acceptance tests are pending.
 
 ## Source audit
 
@@ -76,7 +93,7 @@ These [reported Colab results](prompts/06-live-rag-validation.md) measure policy
 
 The line key is (order_id, line_no). IDs and SKUs are text. Prices and fees use numeric(10,2). Nullable fields are club_since, delivery_slot, delivered_date and customer_note.
 
-**Seed warning.** Running the seed drops and recreates the entire ferncastle schema. Keep vector storage outside that reset scope. All four tables have RLS enabled without policies. Decide between a direct PostgreSQL connection and the Supabase API before implementation. API access requires exposing the schema. Ensure the runtime can read the required records and cannot write.
+**Seed warning.** Running the seed drops and recreates the entire ferncastle schema, including its grants. The policy index lives separately in public. All four order tables have RLS enabled without client policies.
 
 ### Differences and limitations
 

@@ -18,3 +18,4 @@ credentials.*
 .pytest_cache/
 .DS_Store
 Thumbs.db
+ferncastle-acceptance-*.md

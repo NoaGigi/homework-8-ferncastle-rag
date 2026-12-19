@@ -62,6 +62,18 @@ These [reported Colab results](prompts/06-live-rag-validation.md) measure policy
 3. Run sections 1–8 in order. The connection check reads pinned text and the demo ID roster. No indexing is needed. In section 9, choose an ID and message and enable `RUN_LIVE_TEST` when ready for paid requests. Each invocation starts fresh. For T12, inspect the policy and order tool outputs in LangSmith and capture the retrieved chunks and scoped records. Treat traces as private and share only reviewed course evidence.
 4. Optionally enable `LAUNCH_DEMO` in section 10. The Colab share link can expose a paid app to anyone with the URL. Keep it private and close the app after class. **The selector is for fictional demo accounts only.** A production app must authenticate the user and bind their identity on the server. Gradio session state keeps separate histories per ID and passes at most six previous exchanges to the model.
 
+### Live connection and initial chatbot test
+
+The project owner [confirmed a successful Colab run](prompts/09-acceptance-tests.md). Saving the Exposed schemas configuration in Supabase resolved PGRST106. Notebook 2 loaded the policy and customer roster. The initial chatbot reply provided Ferncastle customer care contact details and opening hours and cited Section 11. This was a connection and response check. All 15 graded cases still await execution and review.
+
+### Run T1–T15 in section 11
+
+1. Run sections 1–8 with LangSmith tracing enabled. The individual test and Gradio switches can stay off. Section 11 includes the exact customer IDs and messages extracted from pages 3–5 of the assignment. No PDF upload is required.
+2. Set `RUN_ACCEPTANCE_TESTS=True` only when ready for paid API use. Each case starts with a new empty history. A failed case records the exception type and the runner continues. Reset the switch before saving the notebook.
+3. Download the timestamped `ferncastle-acceptance-*.md` report. If the browser blocks the download, open the Colab Files panel. Each result is written immediately so earlier answers survive an interrupted run while the runtime remains available.
+4. **Completed** means a reply was returned. Evaluate each full answer against the original rubric and record the reply, pass or fail, failures, fixes and any rounding differences in [tests.md](tests.md). Review exports for sensitive content before publishing.
+5. Open the T12 LangSmith reference and verify that policy chunks and scoped database rows are visible in its child runs. If the URL lookup fails, look up the run ID or search for `Ferncastle acceptance T12` in the configured project. A private link may require sign-in. Provide accessible reviewed evidence or redacted screenshots for grading. If tracing was disabled, enable it and rerun T12 separately with `print(format_case(run_case(*ACCEPTANCE_CASES[11])))` after the definitions cell.
+
 ### Troubleshooting the Notebook 2 roster read
 
 In a fresh runtime run sections 1–8 only. Section 8 prints package versions and the public read checkpoint. A successful pinned read validates public access only. The roster uses a separate GET with `Accept-Profile: ferncastle`. The original generic exception hid the live cause. No schema change is confirmed necessary. Use the sanitized code before changing settings.
@@ -103,7 +115,7 @@ One LangGraph chatbot node requests tools and receives their results from a Tool
 
 Neither customer tool takes an identity argument. The application checks explicit order references against the selected account before and after the graph. Missing and inaccessible references get the same response. The service key bypasses RLS, so the application enforces scope through fixed read queries. The model never supplies SQL. The system prompt requires citations and escalation when evidence is insufficient.
 
-Run `python -m unittest discover -s tests -v` from EX8 with the Notebook 2 dependencies and nbformat installed. Offline tests use synthetic data and mock HTTP responses. They do not score T1–T15. Notebook 2 live validation and all 15 acceptance tests are pending.
+Run `python -m unittest discover -s tests -v` from EX8 with the Notebook 2 dependencies, nbformat and pdfplumber 0.11.9 installed. Offline tests compare all 15 input pairs with the PDF and use simulated replies, traces and HTTP responses. They do not score T1–T15.
 
 ## Source audit
 

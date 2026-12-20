@@ -84,6 +84,12 @@ Round two also produced 8 passes out of 15. T1, T5, T6 and T8 recovered. T3, T11
 
 No reindexing or SQL is needed. Keep both previous runs. In the next T12 trace, verify the eligible quantities, fee inputs and final tool result against the reply. In T14, inspect separate intent searches and the coverage evidence. Do not assume a successful tool call means a correct answer.
 
+### Third acceptance review and changes for round four
+
+The [third report](tests.md) contains 15 completed replies. Strict review counted 7 passes and 8 failures. T12 gave one consistent refund. T4's closing advice excluded the last day despite naming the right deadline earlier. Treating that wording as acceptable would raise the count to 8. The third report predates validation.
+
+For round four use a fresh runtime, run sections 1–8 with tracing, and run section 11 as described below. No reindexing, database setup or new credentials are needed. Inspect the validator decisions and any correction tools in LangSmith. Keep the fourth report separate, check every reply against the rubric and retain the T12 evidence. A validator approval is not an acceptance verdict.
+
 ### Run T1–T15 in section 11
 
 1. Run sections 1–8 with LangSmith tracing enabled. The individual test and Gradio switches can stay off. Section 11 includes the exact customer IDs and messages extracted from pages 3–5 of the assignment. No PDF upload is required.
@@ -121,7 +127,21 @@ If these checks pass but access still fails, compare the request time with the p
 
 [OpenAI's GPT-6 Luna documentation](https://developers.openai.com/api/docs/models/gpt-6-luna) lists `gpt-6-luna` at standard rates of $0.10 per million input tokens, $0.01 cached input and $0.50 output for ordinary contexts. This low-cost model supports function calling through Chat Completions with `reasoning_effort="none"`. [LangChain ChatOpenAI](https://docs.langchain.com/oss/python/integrations/chat/openai) binds the five tools with `use_responses_api=False`. Embeddings are billed separately. The first Colab run confirmed account access. The revised behavior still needs live evaluation.
 
-One LangGraph chatbot node requests tools and receives their results from a ToolNode. Each admitted turn starts with a policy search. The model can refine its query before answering.
+One LangGraph agent uses three nodes. Each admitted turn starts with a policy search.
+
+```text
+START → chatbot ⇄ tools
+          ↓ draft
+       validator → approved reply → END
+          ├─ first rejection → chatbot ⇄ tools → validator
+          └─ second rejection or failed check → safe referral → END
+```
+
+The validator uses the same chat model with a structured schema and no operational tools. It reads the current question, conversation context, pinned policy, tool arguments and outputs from this turn, and the latest draft. It checks evidence, completeness, exceptions, citations, consistency, financial reconciliation and privacy. It returns `approved`, `issues` and `missing_evidence`. Nonempty feedback overrides approval. A rejected draft can be replaced once. The chatbot receives feedback as private, untrusted context and may call the same tools again. The next review sees the new evidence and latest draft without prior review text. The UI and conversation history receive only the approved text or a safe fallback. Private traces can contain drafts and review feedback.
+
+Explicit inaccessible order references receive the same privacy reply as unknown orders. Scope checks run before reviewing drafts. Each draft has a maximum of 14 tool rounds, with a graph recursion limit as a backstop. Invalid review output, a failed validator call or exhausted tool budget cannot release an unapproved draft.
+
+**Call overhead.** Approval adds one model call. Correction normally adds three calls relative to the original draft (first review, rewrite and recheck), plus another chatbot call per additional tool round. Searches may also incur embedding costs. These counts exclude provider retries. A pre-graph privacy refusal adds no model calls. This is a bounded model check, not proof of accuracy. The same model can repeat an error, and a referral may replace an otherwise useful draft.
 
 | Tool | Evidence or operation |
 |---|---|

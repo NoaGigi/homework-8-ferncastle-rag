@@ -88,7 +88,13 @@ No reindexing or SQL is needed. Keep both previous runs. In the next T12 trace, 
 
 The [third report](tests.md) contains 15 completed replies. Strict review counted 7 passes and 8 failures. T12 gave one consistent refund. T4's closing advice excluded the last day despite naming the right deadline earlier. Treating that wording as acceptable would raise the count to 8. The third report predates validation.
 
-For round four use a fresh runtime, run sections 1–8 with tracing, and run section 11 as described below. No reindexing, database setup or new credentials are needed. Inspect the validator decisions and any correction tools in LangSmith. Keep the fourth report separate, check every reply against the rubric and retain the T12 evidence. A validator approval is not an acceptance verdict.
+### Round four evidence and final revision
+
+[All 60 answers and verdicts](tests.md) are preserved. Round four scored **8/15**. The [LangSmith investigation](round-4-langsmith-diagnostic.md) includes the authenticated trace links and evidence for each failure. Four second rejections led to referrals. T10 lost a supported fee decision, T11 lost correct date arithmetic and T9 omitted the refund despite having the order and policy. T13 stopped safely before the graph.
+
+For **round five**, open [Notebook 2 in Colab](https://colab.research.google.com/github/NoaGigi/homework-8-ferncastle-rag/blob/main/2-ferncastle-chatbot.ipynb) in a fresh runtime. Follow the section 11 instructions below. Keep the original index and database. Save the new Markdown report separately and retain the T12 reference. Live results for this revision are pending.
+
+The final revision keeps four matches by default. A warranty query emphasizes component periods. Missing duration evidence triggers one eight-result search with the same vector, as with missing geographic coverage. The chatbot is asked to follow unresolved cross-references, evaluate remedies per item and avoid repeating resolved searches. The model still selects the relevant policy and inputs.
 
 ### Run T1–T15 in section 11
 
@@ -137,7 +143,11 @@ START → chatbot ⇄ tools
           └─ second rejection or failed check → safe referral → END
 ```
 
-The validator uses the same chat model with a structured schema and no operational tools. It reads the current question, conversation context, pinned policy, tool arguments and outputs from this turn, and the latest draft. It checks evidence, completeness, exceptions, citations, consistency, financial reconciliation and privacy. It returns `approved`, `issues` and `missing_evidence`. Nonempty feedback overrides approval. A rejected draft can be replaced once. The chatbot receives feedback as private, untrusted context and may call the same tools again. The next review sees the new evidence and latest draft without prior review text. The UI and conversation history receive only the approved text or a safe fallback. Private traces can contain drafts and review feedback.
+The same model reviews numbered tool evidence and the proposed answer without operational tools. Blocking issues, missing evidence and challenges are separate from optional paragraph deletions. A challenge must quote a scoped order, customer or policy result. Python checks the reference and quote. An unsupported challenge is replaced by a reminder to preserve verified results. Rejection still requires a new approval. Only an explicit approval of the remaining text allows whole optional paragraphs to be removed. Scope checks cover the original and retained text.
+
+Python checks proposed refund and deadline references against successful calls in the current turn. It compares labeled net amounts to Decimal results, checks calculated cutoffs and flags omitted settlement calculations, inconsistent elapsed nights and missing notice comparisons in common English wording. The date tool returns the last notice date and whether the request meets the supplied minimum. These checks supplement review. They cannot establish whether every remedy was identified, whether a quote is relevant or whether the model chose the correct inputs. Unexpected phrasing can cause a missed check or a referral.
+
+A single correction may request further evidence. The second review receives the earlier objections as untrusted context, the original tool evidence, new results and the revised draft. Only approved text or the safe response reaches the UI and chat history. Traces may contain private drafts and feedback.
 
 Explicit inaccessible order references receive the same privacy reply as unknown orders. Scope checks run before reviewing drafts. Each draft has a maximum of 14 tool rounds, with a graph recursion limit as a backstop. Invalid review output, a failed validator call or exhausted tool budget cannot release an unapproved draft.
 

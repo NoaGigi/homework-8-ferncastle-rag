@@ -74,6 +74,16 @@ The order tool now labels assembly bookings and calculates Decimal line subtotal
 
 The same model and four-result search now have more specific instructions for targeted follow-up searches, component coverage, exclusions, booked services, closed windows, separate remedies and net refunds. Additional searches can increase usage. The review does not change the index, schema, customer binding or test inputs. Compare a new run with the baseline, including previously passing cases. Save the new answers and evidence separately.
 
+### Second acceptance review and changes for round three
+
+Round two also produced 8 passes out of 15. T1, T5, T6 and T8 recovered. T3, T11, T12 and T14 regressed. T2, T7 and T9 stayed incomplete. [Both reports and verdicts](tests.md) distinguish findings from the owner's LangSmith review of T12 and T14 from hypotheses about the other five failures.
+
+- **Search.** The agent requests one short policy query per intent and avoids equivalent repeats. Delivery-area queries gain policy vocabulary before embedding. If the first four results lack zone terminology, one wider RPC requests eight results with that same query vector. For other unresolved topics the model can request eight directly with `broaden=True`. There is no cross-query cache, fixed section selection or new index. The zone check is a heuristic. A live rerun must establish whether recall improves.
+- **Refunds.** After reading the current customer's orders, the agent classifies each line and provides eligible quantities, percentage deductions and any supported charge adjustments. The existing calculator's `refund` operation uses only prices from that turn's scoped order snapshot. It rejects missing or repeated lines, excess units and supplied gross operands. Decimal arithmetic rounds each line deduction half up to cents and computes eligible merchandise plus refundable charges minus line deductions and one shared fee. The prompt requires one final tool result per option. Eligibility, rates and faithful reporting still depend on the model.
+- **Completeness.** Check status alongside the slot, fee rates alongside dollar amounts, alternative return conditions and deadlines, the last free cancellation date and exact elapsed trial nights.
+
+No reindexing or SQL is needed. Keep both previous runs. In the next T12 trace, verify the eligible quantities, fee inputs and final tool result against the reply. In T14, inspect separate intent searches and the coverage evidence. Do not assume a successful tool call means a correct answer.
+
 ### Run T1–T15 in section 11
 
 1. Run sections 1–8 with LangSmith tracing enabled. The individual test and Gradio switches can stay off. Section 11 includes the exact customer IDs and messages extracted from pages 3–5 of the assignment. No PDF upload is required.
@@ -115,10 +125,10 @@ One LangGraph chatbot node requests tools and receives their results from a Tool
 
 | Tool | Evidence or operation |
 |---|---|
-| `search_store_policy` | Embed with text-embedding-3-small (1,536 dimensions) and call match_policy_chunks with top_k=4. Preserve section, page, chunk and similarity metadata. Full sections 1.2 and 1.3 also come from the index. |
+| `search_store_policy` | Embed with text-embedding-3-small (1,536 dimensions) and call match_policy_chunks with four results by default or eight for a wider search. Preserve section, page, chunk and similarity metadata. Full sections 1.2 and 1.3 also come from the index. |
 | `get_my_customer_details` | Fetch membership and delivery zone for the application-bound ID. |
 | `get_my_orders` | Filter orders by that ID, items by those order IDs and products by those SKUs. Expose a note-presence flag and discard untrusted checkout text. |
-| `calculate_amount` | Decimal operations on strings with optional half-up cent rounding. |
+| `calculate_amount` | Decimal arithmetic and line-based refund calculations from scoped order data. |
 | `calculate_date` | Signed date differences, weekdays, calendar or business days and year offsets against a fixed 2027-02-15 clock. |
 
 Neither customer tool takes an identity argument. The application checks explicit order references against the selected account before and after the graph. Missing and inaccessible references get the same response. The service key bypasses RLS, so the application enforces scope through fixed read queries. The model never supplies SQL. The system prompt requires citations and escalation when evidence is insufficient.

@@ -1,6 +1,11 @@
 """Offline tests for Notebook 2. No live connection cells, tracing or UI launch."""
 import unittest
 import csv
+import base64
+import struct
+from threading import Event, local
+import httpx2
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from decimal import Decimal
 from types import SimpleNamespace as Obj
 from unittest.mock import Mock, patch
@@ -198,6 +203,138 @@ class ChatTests(unittest.TestCase):
             self.assertEqual(result["relative_to_today"], relation)
             self.assertIn(result["weekday"], result["display_date"])
             self.assertIn(str(ns["TODAY"].year), result["display_date"])
+
+    def test_refund_scope_and_reconciliation(self):
+        calc = self.tools["calculate_amount"].invoke
+        order = {"order_id": "sample", "delivery_fee": 17, "items": [
+            dict(line_no=i, quantity=q, unit_price=p, assembly_fee=a)
+            for i, q, p, a in [(1, 1, 25, 4), (2, 3, 7, 0), (3, 1, 100, 0)]]}
+        lines = [dict(line_no=i, eligible_quantity=q, rate_percent=r)
+                 for i, q, r in [(1, 1, "12.5"), (2, 3, "0"), (3, 0, "0")]]
+        args = dict(operation="refund", order_id="sample", lines=lines, shared_fee="5")
+        unavailable = calc(args)
+        self.assertIsInstance(unavailable, str)
+        with patch.dict(ns, my_orders=lambda store, cid: [order]):
+            self.tools["get_my_orders"].invoke({})
+        self.assertEqual(calc(dict(args, order_id="unknown")), unavailable)
+        separate = ns["make_tools"](ns["db"], ns["ai"], "B")
+        self.assertEqual(next(t for t in separate if t.name == "calculate_amount").invoke(args), unavailable)
+        result = calc(args)
+        self.assertEqual(result["eligible_merchandise"], "46.00")
+        self.assertEqual(result["total_deductions"], "8.13")
+        self.assertEqual(result["final_refund"], "37.87")
+        self.assertEqual(result["lines"][2]["eligible_amount"], "0.00")
+        for change in (dict(lines=lines[:-1]), dict(lines=lines + lines[:1]),
+                       dict(lines=[dict(lines[0], eligible_quantity=3), *lines[1:]]),
+                       dict(left="167"), dict(shared_fee="-4"), dict(shared_fee="90")):
+            self.assertIsInstance(calc(dict(args, **change)), str)
+        lines[0]["refund_assembly"] = True
+        self.assertEqual(calc(dict(args, refund_delivery=True))["final_refund"], "58.87")
+
+    def test_refund_through_graph(self):
+        ns["model"] = ns["chat_client"]("offline-placeholder", base_url="https://mock.invalid/",
+                                        http_client=self.http)
+        self.calls = [("search_store_policy", {"query": "return deductions"}),
+                      ("get_my_orders", {}),
+                      ("calculate_amount", dict(operation="refund", order_id="FC-111",
+                         lines=[dict(line_no=1, eligible_quantity=1, rate_percent="20")],
+                         shared_fee="0.15"))]
+        ns["answer"]("A", "How much would I get back?", {})
+        last = self.sent[-1]["messages"][-1]
+        self.assertEqual(last["role"], "tool")
+        summary = json.loads(last["content"])
+        self.assertEqual(summary["eligible_merchandise"], "1.00")
+        self.assertEqual(summary["total_deductions"], "0.35")
+        self.assertEqual(summary["final_refund"], "0.65")
+
+    def test_targeted_retrieval(self):
+        query = "Which regions do you ship to?"
+        db, ai = ns["db"], ns["ai"]
+        def rows(content):
+            return [dict(chunk_id="x", section_id="s", section_title="heading",
+                         page_start=1, page_end=1, source=ns["SOURCE"],
+                         content=content, similarity=0.5)]
+        for broad, texts, limits in [(False, ["unrelated", "zones"], [4, 8]),
+                                     (False, ["zone"], [4]), (True, ["zones"], [8])]:
+            ai.embeddings.create.reset_mock()
+            with patch.object(db, "rpc") as rpc:
+                rpc.return_value.execute.side_effect = [Obj(data=rows(t)) for t in texts]
+                hits = self.tools["search_store_policy"].invoke(dict(query=query, broaden=broad))
+                self.assertEqual(hits, rows(texts[-1]))
+                self.assertEqual([c.args[1]["match_count"] for c in rpc.call_args_list], limits)
+                self.assertEqual(ai.embeddings.create.call_count, 1)
+                embedded = ai.embeddings.create.call_args.kwargs["input"][0]
+                self.assertIn("zone", embedded)
+                self.assertIn(query, embedded)
+
+    def test_vector_forwarding_and_tool_call_pairing(self):
+        # Exercise both installed SDKs through serialization, before any network access.
+        queries = ["fabric care", "pricing terms", "membership benefits"]
+        thread = local()
+
+        class Script:
+            def bind_tools(self, *args, **kwargs):
+                return self
+
+            def invoke(self, messages):
+                step = sum(isinstance(m, AIMessage) for m in messages)
+                batch = steps[step] if step < len(steps) else []
+                return AIMessage(content="" if batch else "done", tool_calls=[
+                    dict(name="search_store_policy", args={"query": queries[k]}, id=f"{step}-{j}")
+                    for j, k in enumerate(batch)])
+
+        def vector(k):
+            return [float(i == k) for i in range(1536)]
+
+        def hits(k):
+            # Same chunks and ranking, different scores.
+            return [dict(chunk_id=str(i), section_id="s", section_title="title", page_start=1,
+                         page_end=1, source=ns["SOURCE"], content="sample", similarity=(90-10*k-i)/100)
+                    for i in range(4)]
+
+        def send(client, request, **kwargs):
+            self.assertEqual(request.method, "POST")
+            self.assertEqual(request.url.host, "mock.invalid")
+            body = json.loads(request.content)
+            if request.url.path == "/v1/embeddings":
+                self.assertEqual(len(body["input"]), 1)
+                self.assertEqual(body["model"], ns["EMBED_MODEL"])
+                self.assertEqual(body["dimensions"], 1536)
+                k = thread.query = queries.index(body["input"][0])
+                inputs.append(k)
+                if parallel and k in steps[-1] and k != 2:
+                    self.assertTrue(release.wait(8))
+                raw = base64.b64encode(struct.pack("<1536f", *vector(k))).decode()
+                return httpx2.Response(200, request=request, json=dict(object="list", model=body["model"],
+                    data=[dict(index=0, embedding=raw, object="embedding")],
+                    usage=dict(prompt_tokens=1, total_tokens=1)))
+            self.assertEqual(request.url.path, "/rest/v1/rpc/match_policy_chunks")
+            k = thread.query
+            self.assertEqual(body, dict(query_embedding=vector(k), match_count=4))
+            rpc.append(k)
+            if k == 2:
+                release.set()
+            return httpx.Response(200, request=request, json=hits(k))
+
+        with patch.object(httpx.Client, "send", send), patch.object(httpx2.Client, "send", send):
+            db = ns["create_client"]("https://mock.invalid", "offline-placeholder")
+            ai = ns["OpenAI"](api_key="offline-placeholder", base_url="https://mock.invalid/v1",
+                              max_retries=0)
+            self.addCleanup(ai.close)
+            graph = ns["build_agent"](Script(), ns["make_tools"](db, ai, "A"), [])
+            for steps in ([[0], [1], [2]], [[0, 1, 2]], [[0], [1, 2]], [[0], [2], [0]]):
+                with self.subTest(steps=steps):
+                    inputs, rpc, release = [], [], Event()
+                    parallel = len(steps[-1]) > 1
+                    expected = {f"{i}-{j}": k for i, batch in enumerate(steps) for j, k in enumerate(batch)}
+                    result = graph.invoke({"messages": [HumanMessage(content="offline")]})
+                    self.assertCountEqual(inputs, expected.values())
+                    self.assertCountEqual(rpc, expected.values())
+                    if parallel:
+                        self.assertLess(rpc.index(2), rpc.index(1))
+                    actual = {m.tool_call_id: json.loads(m.content) for m in result["messages"]
+                              if isinstance(m, ToolMessage)}
+                    self.assertEqual(actual, {key: hits(k) for key, k in expected.items()})
 
     def test_follow_up_search_and_evidence(self):
         ns["model"] = ns["chat_client"]("offline-placeholder", base_url="https://mock.invalid/",

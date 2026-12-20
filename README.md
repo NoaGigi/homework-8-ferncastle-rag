@@ -51,7 +51,7 @@ Notebook 1 completed successfully after the project owner changed `FERNCASTLE_SU
 | Made-to-order cancellation | 8.2 | 0.631 |
 | Mattress trial | 5.5 | 0.725 |
 
-These [reported Colab results](prompts/06-live-rag-validation.md) measure policy retrieval only. **All 15 [homework acceptance tests](tests.md) remain pending.** They evaluate complete chatbot responses, including order lookup, customer isolation and calculations.
+These [reported Colab results](prompts/06-live-rag-validation.md) measure policy retrieval only. The [homework acceptance tests](tests.md) also evaluate order lookup, customer isolation and calculations.
 
 ## 2. Answer customer questions
 
@@ -64,7 +64,15 @@ These [reported Colab results](prompts/06-live-rag-validation.md) measure policy
 
 ### Live connection and initial chatbot test
 
-The project owner [confirmed a successful Colab run](prompts/09-acceptance-tests.md). Saving the Exposed schemas configuration in Supabase resolved PGRST106. Notebook 2 loaded the policy and customer roster. The initial chatbot reply provided Ferncastle customer care contact details and opening hours and cited Section 11. This was a connection and response check. All 15 graded cases still await execution and review.
+The project owner [confirmed a successful Colab run](prompts/09-acceptance-tests.md). Saving the Exposed schemas configuration in Supabase resolved PGRST106. Notebook 2 loaded the policy and customer roster. The initial chatbot reply provided Ferncastle customer care contact details and opening hours and cited Section 11.
+
+### First acceptance review and revision
+
+All 15 first-run cases executed. [Manual review](tests.md) found **8 passes and 7 incomplete answers**. The log preserves the original replies, the date-format assumption, evidence and possible causes. A citation alone cannot establish what else was retrieved. The revised agent has not yet been graded live.
+
+The order tool now labels assembly bookings and calculates Decimal line subtotals, merchandise and assembly sums, and the gross order total including delivery. The stored assembly fee covers the line, including multi-unit lines. The total describes recorded charges, not an independently verified payment balance. Date results include a weekday, full date and comparison to the fixed clock.
+
+The same model and four-result search now have more specific instructions for targeted follow-up searches, component coverage, exclusions, booked services, closed windows, separate remedies and net refunds. Additional searches can increase usage. The review does not change the index, schema, customer binding or test inputs. Compare a new run with the baseline, including previously passing cases. Save the new answers and evidence separately.
 
 ### Run T1–T15 in section 11
 
@@ -101,7 +109,7 @@ If these checks pass but access still fails, compare the request time with the p
 
 ### Model and evidence
 
-[OpenAI's GPT-6 Luna documentation](https://developers.openai.com/api/docs/models/gpt-6-luna) lists `gpt-6-luna` at standard rates of $0.10 per million input tokens, $0.01 cached input and $0.50 output for ordinary contexts. This low-cost model supports function calling through Chat Completions with `reasoning_effort="none"`. [LangChain ChatOpenAI](https://docs.langchain.com/oss/python/integrations/chat/openai) binds the five tools with `use_responses_api=False`. Embeddings are billed separately. Account access and live model behavior need a Colab run.
+[OpenAI's GPT-6 Luna documentation](https://developers.openai.com/api/docs/models/gpt-6-luna) lists `gpt-6-luna` at standard rates of $0.10 per million input tokens, $0.01 cached input and $0.50 output for ordinary contexts. This low-cost model supports function calling through Chat Completions with `reasoning_effort="none"`. [LangChain ChatOpenAI](https://docs.langchain.com/oss/python/integrations/chat/openai) binds the five tools with `use_responses_api=False`. Embeddings are billed separately. The first Colab run confirmed account access. The revised behavior still needs live evaluation.
 
 One LangGraph chatbot node requests tools and receives their results from a ToolNode. Each admitted turn starts with a policy search. The model can refine its query before answering.
 
@@ -140,4 +148,4 @@ The line key is (order_id, line_no). IDs and SKUs are text. Prices and fees use 
 
 ## Later submission
 
-Include a notebook test cell, run all 15 cases, retain T12 evidence and write the 4–6 sentence reflection. Verify fresh Colab sessions, accessible notebook links and a public repository free of secrets before submission.
+Retain the rerun alongside the first run, confirm T12 evidence is accessible and write the 4–6 sentence reflection. Verify fresh Colab sessions, accessible notebook links and a public repository free of secrets before submission.

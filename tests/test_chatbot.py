@@ -1,5 +1,7 @@
 """Offline tests for Notebook 2. No live connection cells, tracing or UI launch."""
 import unittest
+import csv
+from decimal import Decimal
 from types import SimpleNamespace as Obj
 from unittest.mock import Mock, patch
 import httpx
@@ -148,6 +150,72 @@ class ChatTests(unittest.TestCase):
         self.leak = True
         with self.assertRaises(RuntimeError):
             self.tools["get_my_orders"].invoke({})
+
+    def test_order_projection_against_seed_exports(self):
+        folder = Path(__file__).resolve().parents[1] / "rag-ferncastle" / "data"
+        data = {}
+        for table in ("orders", "order_items", "products"):
+            with (folder / (table + ".csv")).open(encoding="utf-8-sig", newline="") as file:
+                data[table] = list(csv.DictReader(file))
+
+        def read(request):
+            self.assertEqual(request.method, "GET")
+            table = request.url.path.strip("/")
+            params = request.url.params
+            key = {"orders": "customer_id", "order_items": "order_id", "products": "sku"}[table]
+            target = params[key]
+            allowed = target[4:-1].split(",") if target.startswith("in.(") else [target[3:]]
+            rows = [{f: (int(r[f]) if f == "quantity" else r[f])
+                     for f in params["select"].split(",")} for r in data[table] if r[key] in allowed]
+            return httpx.Response(200, json=rows)
+
+        with httpx.Client(transport=httpx.MockTransport(read)) as client:
+            self.ns_store = SyncPostgrestClient("https://mock.invalid", http_client=client)
+            for cid in {row["customer_id"] for row in data["orders"]}:
+                orders = ns["my_orders"](self.ns_store, cid)
+                expected = {r["order_id"]: r for r in data["orders"] if r["customer_id"] == cid}
+                self.assertEqual({o["order_id"] for o in orders}, set(expected))
+                for order in orders:
+                    raw = expected[order["order_id"]]
+                    for field in ("order_date", "delivery_slot", "delivered_date", "status", "delivery_fee"):
+                        self.assertEqual(order[field], raw[field])
+                    self.assertNotIn("customer_note", order)
+                    lines = [r for r in data["order_items"] if r["order_id"] == raw["order_id"]]
+                    total = Decimal(raw["delivery_fee"])
+                    for item, line in zip(order["items"], lines, strict=True):
+                        fee = Decimal(line["assembly_fee"])
+                        self.assertEqual(item["assembly_booked"], fee > 0)
+                        self.assertEqual(Decimal(item["assembly_fee"]), fee)
+                        subtotal = Decimal(line["unit_price"]) * int(line["quantity"])
+                        self.assertEqual(Decimal(item["line_subtotal"]), subtotal)
+                        total += subtotal + fee
+                    self.assertEqual(Decimal(order["order_total"]), total)
+
+    def test_deadline_comparison(self):
+        calc = self.tools["calculate_date"].invoke
+        for offset, relation in [(-1, "past"), (0, "today"), (1, "future")]:
+            result = calc(dict(operation="add_days", start="today", count=offset))
+            self.assertEqual(result["relative_to_today"], relation)
+            self.assertIn(result["weekday"], result["display_date"])
+            self.assertIn(str(ns["TODAY"].year), result["display_date"])
+
+    def test_follow_up_search_and_evidence(self):
+        ns["model"] = ns["chat_client"]("offline-placeholder", base_url="https://mock.invalid/",
+                                        http_client=self.http)
+        self.calls = [("search_store_policy", {"query": "coverage"}),
+                      ("search_store_policy", {"query": "exclusions"}),
+                      ("get_my_orders", {}),
+                      ("calculate_date", {"operation": "add_days", "count": 3})]
+        ns["answer"]("A", "What are my options?", {})
+        queries = [call.kwargs["input"] for call in ns["ai"].embeddings.create.call_args_list]
+        self.assertEqual(queries, [["coverage"], ["exclusions"]])
+        messages = self.sent[-1]["messages"]
+        evidence = str([m["content"] for m in messages if m["role"] == "tool"])
+        for field in ("assembly_booked", "order_total", "display_date", "relative_to_today"):
+            self.assertIn(field, evidence)
+        for phrase in ("separate targeted query", "ordinary returns independently",
+                       "expired windows", "net refund", "component periods"):
+            self.assertIn(phrase, messages[0]["content"])
 
     def test_privacy(self):
         for ref in ["FC-222", "fc 999"]:

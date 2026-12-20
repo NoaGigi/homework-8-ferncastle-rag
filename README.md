@@ -4,6 +4,32 @@ Homework 8 · AI Agents · Customer support with policy retrieval and scoped ord
 
 Notebook 1 builds the policy index. Notebook 2 runs the support chatbot against the existing index and seeded orders. Use separate fresh Colab runtimes because the notebooks have different SDK pins. See the [saved prompts](prompts/) and [acceptance test log](tests.md).
 
+## Submission
+
+**Selected version · round three · 7/15.** Notebook 2 and its compatible regression tests match [f77d83e](https://github.com/NoaGigi/homework-8-ferncastle-rag/commit/f77d83e64baafb86c1ccddba2418aa650d8eb51d). The submitted graph has one chatbot and a tools node. It has no validator. Its score comes from the original Colab run on December 20, 2026. No run met all 15 acceptance criteria.
+
+[Open the chatbot in Colab](https://colab.research.google.com/github/NoaGigi/homework-8-ferncastle-rag/blob/main/2-ferncastle-chatbot.ipynb) · [Open indexing in Colab](https://colab.research.google.com/github/NoaGigi/homework-8-ferncastle-rag/blob/main/1-index-store-policy.ipynb) · [Selected answers](tests.md#selected-run) · [T12 trace evidence](T12-evidence.md) · [Reflection](#reflection)
+
+| Round | Implementation | Passes | What we learned |
+|---|---|---:|---|
+| 1 | [d079325](https://github.com/NoaGigi/homework-8-ferncastle-rag/commit/d079325) | 8/15 | Correct complex refund, incomplete coverage of exceptions and deadlines |
+| 2 | [214f0d9](https://github.com/NoaGigi/homework-8-ferncastle-rag/commit/214f0d9) | 8/15 | More order detail, but inconsistent T12 totals and a T14 retrieval miss |
+| **3** | **[f77d83e](https://github.com/NoaGigi/homework-8-ferncastle-rag/commit/f77d83e)** | **7/15** | Scoped refund calculation, targeted expansion and substantive replies across all cases |
+| 4 | [b5e145f](https://github.com/NoaGigi/homework-8-ferncastle-rag/commit/b5e145f) | 8/15 | Experimental validator returned four generic referrals |
+| 5 | [923b1f9](https://github.com/NoaGigi/homework-8-ferncastle-rag/commit/923b1f9) | 6/15 | Revised validator still returned four generic referrals |
+
+The [75 original replies and verdicts](tests.md) show where the selected version fell short. It passed T2, T3, T5, T8, T12, T13 and T15. It missed exclusions, component durations, precise timing or a complete decision in the remaining cases. T7 contained contradictory advice. Each version has only one recorded run, so the scores cannot establish repeatability.
+
+I chose round three for its auditable line-level arithmetic, customer isolation and targeted retrieval. The [T12 evidence](T12-evidence.md) shows exactly how the eligible subtotal became a single $480.65 refund. The [round-four investigation](round-4-langsmith-diagnostic.md) found that none of six correction attempts produced a pass. Reviews accounted for about 49% of the estimated model cost that round. The selected version avoids those calls and their latency. Comparable total cost measurements are unavailable for all five rounds.
+
+## Reflection
+
+T7 was the hardest case because two damaged items needed separate reporting deadlines and the sideboard also required an ordinary return calculation. In round two, three T14 searches missed the delivery-zone rule, so the model lacked the necessary evidence. In T12 the model had the right facts but used the whole order as the refund base, which led me to move the calculation into a tool that works from eligible quantities. The later validator sometimes challenged correct calculations and replaced useful answers with referrals. Before deployment I would bind orders to authenticated accounts, restrict database permissions and repeat the evaluation with varied questions and human review of disputed outcomes.
+
+## Starting from a fresh runtime
+
+For an already configured demo project, go straight to [Notebook 2 setup](#setup-and-first-run). For an independent reproduction, use your own empty Supabase project, load the [seed](rag-ferncastle/data/ferncastle_seed.sql) once, then follow the indexing and chatbot instructions in order. The seed **drops and recreates the orders schema**. Never apply it to a populated project. Opening a Colab link does not transfer secrets. The [original handout](AI_Agents_Homework_RAG_Ferncastle.pdf) describes the fictional dataset and grading requirements.
+
 ## 1. Index the policy
 
 1. Open [Notebook 1](1-index-store-policy.ipynb) in a fresh Colab runtime. Run sections 1–4 from the project root or upload [the original policy](rag-ferncastle/Ferncastle_Home_Policy.pdf) when prompted. Review all four tables, page spans and sample chunks.
@@ -66,35 +92,11 @@ These [reported Colab results](prompts/06-live-rag-validation.md) measure policy
 
 The project owner [confirmed a successful Colab run](prompts/09-acceptance-tests.md). Saving the Exposed schemas configuration in Supabase resolved PGRST106. Notebook 2 loaded the policy and customer roster. The initial chatbot reply provided Ferncastle customer care contact details and opening hours and cited Section 11.
 
-### First acceptance review and revision
+### Selected retrieval and calculation design
 
-All 15 first-run cases executed. [Manual review](tests.md) found **8 passes and 7 incomplete answers**. The log preserves the original replies, the date-format assumption, evidence and possible causes. A citation alone cannot establish what else was retrieved. The revised agent has not yet been graded live.
-
-The order tool now labels assembly bookings and calculates Decimal line subtotals, merchandise and assembly sums, and the gross order total including delivery. The stored assembly fee covers the line, including multi-unit lines. The total describes recorded charges, not an independently verified payment balance. Date results include a weekday, full date and comparison to the fixed clock.
-
-The same model and four-result search now have more specific instructions for targeted follow-up searches, component coverage, exclusions, booked services, closed windows, separate remedies and net refunds. Additional searches can increase usage. The review does not change the index, schema, customer binding or test inputs. Compare a new run with the baseline, including previously passing cases. Save the new answers and evidence separately.
-
-### Second acceptance review and changes for round three
-
-Round two also produced 8 passes out of 15. T1, T5, T6 and T8 recovered. T3, T11, T12 and T14 regressed. T2, T7 and T9 stayed incomplete. [Both reports and verdicts](tests.md) distinguish findings from the owner's LangSmith review of T12 and T14 from hypotheses about the other five failures.
-
-- **Search.** The agent requests one short policy query per intent and avoids equivalent repeats. Delivery-area queries gain policy vocabulary before embedding. If the first four results lack zone terminology, one wider RPC requests eight results with that same query vector. For other unresolved topics the model can request eight directly with `broaden=True`. There is no cross-query cache, fixed section selection or new index. The zone check is a heuristic. A live rerun must establish whether recall improves.
+- **Search.** The agent requests one short policy query per intent and avoids equivalent repeats. Delivery-area queries gain policy vocabulary before embedding. If the first four results lack zone terminology, one wider RPC requests eight results with that same query vector. For other unresolved topics the model can request eight directly with `broaden=True`. There is no cross-query cache, fixed section selection or new index. The zone check is a heuristic.
 - **Refunds.** After reading the current customer's orders, the agent classifies each line and provides eligible quantities, percentage deductions and any supported charge adjustments. The existing calculator's `refund` operation uses only prices from that turn's scoped order snapshot. It rejects missing or repeated lines, excess units and supplied gross operands. Decimal arithmetic rounds each line deduction half up to cents and computes eligible merchandise plus refundable charges minus line deductions and one shared fee. The prompt requires one final tool result per option. Eligibility, rates and faithful reporting still depend on the model.
 - **Completeness.** Check status alongside the slot, fee rates alongside dollar amounts, alternative return conditions and deadlines, the last free cancellation date and exact elapsed trial nights.
-
-No reindexing or SQL is needed. Keep both previous runs. In the next T12 trace, verify the eligible quantities, fee inputs and final tool result against the reply. In T14, inspect separate intent searches and the coverage evidence. Do not assume a successful tool call means a correct answer.
-
-### Third acceptance review and changes for round four
-
-The [third report](tests.md) contains 15 completed replies. Strict review counted 7 passes and 8 failures. T12 gave one consistent refund. T4's closing advice excluded the last day despite naming the right deadline earlier. Treating that wording as acceptable would raise the count to 8. The third report predates validation.
-
-### Round four evidence and final revision
-
-[All 60 answers and verdicts](tests.md) are preserved. Round four scored **8/15**. The [LangSmith investigation](round-4-langsmith-diagnostic.md) includes the authenticated trace links and evidence for each failure. Four second rejections led to referrals. T10 lost a supported fee decision, T11 lost correct date arithmetic and T9 omitted the refund despite having the order and policy. T13 stopped safely before the graph.
-
-For **round five**, open [Notebook 2 in Colab](https://colab.research.google.com/github/NoaGigi/homework-8-ferncastle-rag/blob/main/2-ferncastle-chatbot.ipynb) in a fresh runtime. Follow the section 11 instructions below. Keep the original index and database. Save the new Markdown report separately and retain the T12 reference. Live results for this revision are pending.
-
-The final revision keeps four matches by default. A warranty query emphasizes component periods. Missing duration evidence triggers one eight-result search with the same vector, as with missing geographic coverage. The chatbot is asked to follow unresolved cross-references, evaluate remedies per item and avoid repeating resolved searches. The model still selects the relevant policy and inputs.
 
 ### Run T1–T15 in section 11
 
@@ -102,7 +104,7 @@ The final revision keeps four matches by default. A warranty query emphasizes co
 2. Set `RUN_ACCEPTANCE_TESTS=True` only when ready for paid API use. Each case starts with a new empty history. A failed case records the exception type and the runner continues. Reset the switch before saving the notebook.
 3. Download the timestamped `ferncastle-acceptance-*.md` report. If the browser blocks the download, open the Colab Files panel. Each result is written immediately so earlier answers survive an interrupted run while the runtime remains available.
 4. **Completed** means a reply was returned. Evaluate each full answer against the original rubric and record the reply, pass or fail, failures, fixes and any rounding differences in [tests.md](tests.md). Review exports for sensitive content before publishing.
-5. Open the T12 LangSmith reference and verify that policy chunks and scoped database rows are visible in its child runs. If the URL lookup fails, look up the run ID or search for `Ferncastle acceptance T12` in the configured project. A private link may require sign-in. Provide accessible reviewed evidence or redacted screenshots for grading. If tracing was disabled, enable it and rerun T12 separately with `print(format_case(run_case(*ACCEPTANCE_CASES[11])))` after the definitions cell.
+5. The original [T12 evidence](T12-evidence.md) includes the trace link and a sanitized SDK export. Its public copy requires no sign-in.
 
 ### Troubleshooting the Notebook 2 roster read
 
@@ -131,27 +133,9 @@ If these checks pass but access still fails, compare the request time with the p
 
 ### Model and evidence
 
-[OpenAI's GPT-6 Luna documentation](https://developers.openai.com/api/docs/models/gpt-6-luna) lists `gpt-6-luna` at standard rates of $0.10 per million input tokens, $0.01 cached input and $0.50 output for ordinary contexts. This low-cost model supports function calling through Chat Completions with `reasoning_effort="none"`. [LangChain ChatOpenAI](https://docs.langchain.com/oss/python/integrations/chat/openai) binds the five tools with `use_responses_api=False`. Embeddings are billed separately. The first Colab run confirmed account access. The revised behavior still needs live evaluation.
+The chatbot uses the low-cost `gpt-6-luna` model with `reasoning_effort="none"` and Chat Completions. [LangChain ChatOpenAI](https://docs.langchain.com/oss/python/integrations/chat/openai) binds the five tools with `use_responses_api=False`. Embeddings are billed separately. The first Colab run confirmed account access.
 
-One LangGraph agent uses three nodes. Each admitted turn starts with a policy search.
-
-```text
-START → chatbot ⇄ tools
-          ↓ draft
-       validator → approved reply → END
-          ├─ first rejection → chatbot ⇄ tools → validator
-          └─ second rejection or failed check → safe referral → END
-```
-
-The same model reviews numbered tool evidence and the proposed answer without operational tools. Blocking issues, missing evidence and challenges are separate from optional paragraph deletions. A challenge must quote a scoped order, customer or policy result. Python checks the reference and quote. An unsupported challenge is replaced by a reminder to preserve verified results. Rejection still requires a new approval. Only an explicit approval of the remaining text allows whole optional paragraphs to be removed. Scope checks cover the original and retained text.
-
-Python checks proposed refund and deadline references against successful calls in the current turn. It compares labeled net amounts to Decimal results, checks calculated cutoffs and flags omitted settlement calculations, inconsistent elapsed nights and missing notice comparisons in common English wording. The date tool returns the last notice date and whether the request meets the supplied minimum. These checks supplement review. They cannot establish whether every remedy was identified, whether a quote is relevant or whether the model chose the correct inputs. Unexpected phrasing can cause a missed check or a referral.
-
-A single correction may request further evidence. The second review receives the earlier objections as untrusted context, the original tool evidence, new results and the revised draft. Only approved text or the safe response reaches the UI and chat history. Traces may contain private drafts and feedback.
-
-Explicit inaccessible order references receive the same privacy reply as unknown orders. Scope checks run before reviewing drafts. Each draft has a maximum of 14 tool rounds, with a graph recursion limit as a backstop. Invalid review output, a failed validator call or exhausted tool budget cannot release an unapproved draft.
-
-**Call overhead.** Approval adds one model call. Correction normally adds three calls relative to the original draft (first review, rewrite and recheck), plus another chatbot call per additional tool round. Searches may also incur embedding costs. These counts exclude provider retries. A pre-graph privacy refusal adds no model calls. This is a bounded model check, not proof of accuracy. The same model can repeat an error, and a referral may replace an otherwise useful draft.
+One LangGraph chatbot node requests tools and receives their results from a ToolNode. Each admitted turn starts with a policy search. The model can refine its query before answering.
 
 | Tool | Evidence or operation |
 |---|---|
@@ -185,7 +169,3 @@ The line key is (order_id, line_no). IDs and SKUs are text. Prices and fees use 
 - The handout calls full_name “name” and omits order_id and line_no from the line-item summary.
 - T3 and T4 say “last week”, but the recorded deliveries are 12 days before the fixed Monday, outside the previous calendar week. Use database dates for calculations.
 - Section 1.2 discusses item-specific delivery dates. Only orders has delivered_date, so split deliveries cannot be represented independently.
-
-## Later submission
-
-Retain the rerun alongside the first run, confirm T12 evidence is accessible and write the 4–6 sentence reflection. Verify fresh Colab sessions, accessible notebook links and a public repository free of secrets before submission.
